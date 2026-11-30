@@ -20,6 +20,7 @@ import { EntityCard } from "@/components/composites/entity-card"
 import { EntityEditModalShell } from "@/components/composites/entity-edit-modal-shell"
 import { EntityListHeader } from "@/components/composites/entity-list-header"
 import { TwoColumnFormLayout } from "@/components/composites/two-column-form-layout"
+import { Checkbox } from "@/components/ui/checkbox"
 import { AdminApiError, adminMutation, adminRead, adminRpc } from "@/lib/admin-crm-api"
 import { ExerciseClassificationFields } from "@/components/composites/exercise-classification-fields"
 import {
@@ -35,6 +36,7 @@ import type { MatrizDeLesaoResponse, RegiaoDeLesao } from "@/lib/injury-matrix"
 import { cn } from "@/lib/utils"
 
 const ALL_CATEGORIES_LABEL = "Todos"
+const BOOST_CATEGORY_LABEL = "Boost"
 const PAGE_SIZE = 100
 
 type SexoApi = "masculino" | "feminino"
@@ -67,6 +69,7 @@ interface AdminExerciseRow {
   video_url: string | null
   instrucao_texto: string | null
   is_active: boolean
+  is_boost?: boolean
   sexo: SexoApi | null
   cursor_nome: string
   cursor_exercise_id: string
@@ -81,6 +84,7 @@ interface AdminExerciseResponse {
   videoUrl: string | null
   instrucaoTexto: string | null
   isActive: boolean
+  isBoost?: boolean
   sexo: SexoApi | null
 }
 
@@ -105,6 +109,7 @@ interface Exercise {
   instructions: string
   videoUrl: string
   isActive: boolean
+  isBoost: boolean
   sexo: SexoApi | null
   cursorName: string
   cursorExerciseId: string
@@ -117,6 +122,7 @@ interface ExerciseFormState {
   instructions: string
   videoUrl: string
   sexo: SexoApi | null
+  isBoost: boolean
   classificacao: Classificacao
 }
 
@@ -137,6 +143,7 @@ function rowToExercise(row: AdminExerciseRow): Exercise {
     instructions: row.instrucao_texto ?? "",
     videoUrl: row.video_url ?? "",
     isActive: row.is_active,
+    isBoost: row.is_boost === true,
     sexo: row.sexo,
     cursorName: row.cursor_nome,
     cursorExerciseId: row.cursor_exercise_id,
@@ -153,6 +160,7 @@ function responseToExercise(row: AdminExerciseResponse): Exercise {
     instructions: row.instrucaoTexto ?? "",
     videoUrl: row.videoUrl ?? "",
     isActive: row.isActive,
+    isBoost: row.isBoost === true,
     sexo: row.sexo,
     cursorName: row.nome,
     cursorExerciseId: row.exerciseId,
@@ -169,6 +177,7 @@ function toFormState(exercise: Exercise | null, meta?: MetaDoExercicio): Exercis
       videoUrl: "",
       sexo: null,
       classificacao: CLASSIFICACAO_VAZIA,
+      isBoost: false,
     }
   }
   return {
@@ -179,6 +188,7 @@ function toFormState(exercise: Exercise | null, meta?: MetaDoExercicio): Exercis
     instructions: exercise.instructions,
     videoUrl: exercise.videoUrl,
     sexo: exercise.sexo,
+    isBoost: exercise.isBoost,
   }
 }
 
@@ -240,7 +250,7 @@ export function ExerciciosPage({ canEdit: canEditProp }: ExerciciosPageProps) {
   const [playbookCarregado, setPlaybookCarregado] = useState(false)
   const [playbookEditado, setPlaybookEditado] = useState(false)
 
-  const categoryOptions = useMemo(() => [ALL_CATEGORIES_LABEL, ...categories], [categories])
+  const categoryOptions = useMemo(() => [ALL_CATEGORIES_LABEL, BOOST_CATEGORY_LABEL, ...categories], [categories])
 
   async function loadCategories() {
     const rows = await adminRpc<AdminExerciseRow[]>("admin_exercises_list", {
@@ -272,14 +282,15 @@ export function ExerciciosPage({ canEdit: canEditProp }: ExerciciosPageProps) {
       }
       const trimmedSearch = search.trim()
       if (trimmedSearch) params.p_search_name_prefix = trimmedSearch
-      if (activeCategory !== ALL_CATEGORIES_LABEL) params.p_grupo_muscular = activeCategory
+      if (activeCategory === BOOST_CATEGORY_LABEL) params.p_is_boost = true
+      else if (activeCategory !== ALL_CATEGORIES_LABEL) params.p_grupo_muscular = activeCategory
       if (sexoFilter !== SEXO_FILTER_ALL) params.p_sexo = sexoFilter
       if (append && lastCursor) {
         params.p_after_nome = lastCursor.nome
         params.p_after_exercise_id = lastCursor.exerciseId
       }
 
-      const rows = await adminRpc<AdminExerciseRow[]>("admin_exercises_list", params)
+      const rows = await adminRpc<AdminExerciseRow[]>("admin_exercises_list_v2", params)
       const nextExercises = rows.map(rowToExercise)
       setExercises((current) => (append ? [...current, ...nextExercises] : nextExercises))
       const last = nextExercises.at(-1)
@@ -313,7 +324,9 @@ export function ExerciciosPage({ canEdit: canEditProp }: ExerciciosPageProps) {
   function matchesCurrentFilters(exercise: Exercise) {
     const trimmedSearch = search.trim().toLowerCase()
     const matchesSearch = !trimmedSearch || exercise.name.toLowerCase().startsWith(trimmedSearch)
-    const matchesCategory = activeCategory === ALL_CATEGORIES_LABEL || exercise.muscleGroup === activeCategory
+    const matchesCategory = activeCategory === BOOST_CATEGORY_LABEL
+      ? exercise.isBoost
+      : activeCategory === ALL_CATEGORIES_LABEL || exercise.muscleGroup === activeCategory
     const matchesSexo =
       sexoFilter === SEXO_FILTER_ALL || exercise.sexo === sexoFilter || exercise.sexo === null
     return matchesSearch && matchesCategory && matchesSexo
@@ -460,6 +473,7 @@ export function ExerciciosPage({ canEdit: canEditProp }: ExerciciosPageProps) {
       videoUrl: form.videoUrl.trim() || undefined,
       instrucaoTexto: form.instructions.trim() || undefined,
       sexo: form.sexo,
+      isBoost: form.isBoost,
     }
 
     setFormError(null)
@@ -665,6 +679,7 @@ export function ExerciciosPage({ canEdit: canEditProp }: ExerciciosPageProps) {
                     className={cn("border-l-4 transition-shadow hover:shadow-md", tone.bar)}
                     badges={[
                       { label: exercise.muscleGroup, variant: "outline", className: tone.badge },
+                      ...(exercise.isBoost ? [{ label: BOOST_CATEGORY_LABEL, variant: "destructive" as const }] : []),
                       ...(exercise.sexo
                         ? [
                             {
@@ -826,6 +841,14 @@ export function ExerciciosPage({ canEdit: canEditProp }: ExerciciosPageProps) {
                           </SelectContent>
                         </Select>
                       </div>
+                      <label className="flex items-center gap-2 text-sm font-medium">
+                        <Checkbox
+                          checked={form.isBoost}
+                          onCheckedChange={(isBoost) => setForm((current) => ({ ...current, isBoost }))}
+                          disabled={isReadOnly || saveState !== "idle"}
+                        />
+                        Exercício Boost
+                      </label>
                       <label className="block space-y-2">
                         <span className="text-sm font-medium">Sexo</span>
                         <Select

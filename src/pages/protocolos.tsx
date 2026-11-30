@@ -480,8 +480,9 @@ export function ProtocolosPage({ canEdit: canEditProp }: ProtocolosPageProps) {
   const defaultExercise = exerciseCatalog[0]
 
   async function loadExerciseCatalogFull() {
-    const rows = await adminRpc<AdminExerciseCatalogRow[]>("admin_exercises_list", {
+    const rows = await adminRpc<AdminExerciseCatalogRow[]>("admin_exercises_list_v2", {
       p_is_active: true,
+      p_is_boost: false,
       p_limit: 500,
     })
     setExerciseCatalogFull(rows)
