@@ -7,6 +7,7 @@ import type {
   AbTestSummaryRow,
   CampaignPerformanceRow,
   CampaignRoiRow,
+  CampaignWebinarReportRow,
   DashboardFilterOption,
   DashboardFilters,
   DevicePerformanceRow,
@@ -129,15 +130,53 @@ export async function triggerPerformanceRollupRefresh() {
   await supabase.rpc("refresh_funnel_performance_rollups")
 }
 
+// A API devolve no máximo 1.000 linhas por chamada e um mês com todas as fontes passa de 4.000:
+// sem paginar, a tela (e o relatório) cortava campanhas em silêncio e somava errado.
+const CAMPAIGN_ROI_PAGE = 1000
+
 export async function fetchCampaignRoi(filters: DashboardFilters, signal?: AbortSignal) {
-  return readRows<CampaignRoiRow>(
-    supabase.rpc("rpc_campaign_roi", {
-      ...scopeParams(filters),
-      p_traffic_source_id: filters.trafficSourceId,
-      p_product: filters.product,
-    }),
-    signal
-  )
+  const rows: CampaignRoiRow[] = []
+  for (let from = 0; ; from += CAMPAIGN_ROI_PAGE) {
+    const page = await readRows<CampaignRoiRow>(
+      supabase
+        .rpc("rpc_campaign_roi", {
+          ...scopeParams(filters),
+          p_traffic_source_id: filters.trafficSourceId,
+          p_product: filters.product,
+        })
+        // ordem total e estável entre as páginas
+        .order("total_revenue_cents", { ascending: false })
+        .order("traffic_source_id")
+        .order("utm_source")
+        .order("utm_campaign")
+        .order("utm_medium")
+        .range(from, from + CAMPAIGN_ROI_PAGE - 1),
+      signal
+    )
+    rows.push(...page)
+    if (page.length < CAMPAIGN_ROI_PAGE) return rows
+  }
+}
+
+export async function fetchCampaignWebinarReport(filters: DashboardFilters) {
+  const rows: CampaignWebinarReportRow[] = []
+  for (let from = 0; ; from += CAMPAIGN_ROI_PAGE) {
+    const page = await readRows<CampaignWebinarReportRow>(
+      supabase
+        .rpc("rpc_campaign_webinar_report", {
+          ...scopeParams(filters),
+          p_traffic_source_id: filters.trafficSourceId,
+          p_product: filters.product,
+        })
+        .order("traffic_source_id")
+        .order("product_name")
+        .order("utm_campaign")
+        .order("utm_medium")
+        .range(from, from + CAMPAIGN_ROI_PAGE - 1)
+    )
+    rows.push(...page)
+    if (page.length < CAMPAIGN_ROI_PAGE) return rows
+  }
 }
 
 export async function fetchUpsell2AbTestConfig(signal?: AbortSignal) {
