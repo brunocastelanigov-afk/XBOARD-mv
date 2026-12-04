@@ -242,6 +242,17 @@ export interface CampaignRoiRow {
   unmatched_revenue_cents: number // vendas sem lead_id/Vtid resolvido, Story 1.1 AC 5
 }
 
+export interface CampaignWebinarReportRow {
+  traffic_source_id: NullableString
+  product_name: NullableString
+  utm_campaign: NullableString
+  utm_medium: NullableString
+  sales_count: number
+  sales_cents: number
+  reversal_count: number // reembolsos + chargebacks
+  reversal_cents: number
+}
+
 export interface AbTestConfigRow {
   test_key: string
   label: string

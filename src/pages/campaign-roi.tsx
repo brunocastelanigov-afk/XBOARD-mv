@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, ListTree } from "lucide-react"
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, Download, ListTree } from "lucide-react"
 import { Button } from "@/components/atoms/button"
 import { CampaignWebinarDetailsDialog } from "@/components/composites/campaign-webinar-details-dialog"
 import { MetricCard } from "@/components/composites/metric-card"
@@ -8,7 +8,8 @@ import { DataGrid } from "@/components/composites/data-grid"
 import { Skeleton } from "@/components/atoms/skeleton"
 import { useDashboardFilters } from "@/contexts/dashboard-filters-context"
 import { useDashboardQuery } from "@/hooks/use-dashboard-query"
-import { fetchCampaignRoi } from "@/lib/dashboard-queries"
+import { downloadCampaignRoiXlsx } from "@/lib/campaign-roi-export"
+import { fetchCampaignRoi, fetchCampaignWebinarReport } from "@/lib/dashboard-queries"
 import type { CampaignRoiRow } from "@/lib/dashboard-types"
 import { formatCurrency, formatNumber } from "@/lib/format"
 
@@ -69,6 +70,8 @@ export function CampaignRoiPage() {
     utmCampaign: string
     utmMedium: string | null
   } | null>(null)
+  const [exporting, setExporting] = useState(false)
+  const [exportFailed, setExportFailed] = useState(false)
   const { data, error, loading, isRefetching, refetch } = useDashboardQuery(
     (signal) => fetchCampaignRoi(filters, signal),
     [filters]
@@ -88,6 +91,20 @@ export function CampaignRoiPage() {
   const visibleSourceOrder = filters.trafficSourceId
     ? sourceOrder.filter((source) => source === filters.trafficSourceId)
     : sourceOrder
+
+  async function exportReport() {
+    setExporting(true)
+    setExportFailed(false)
+    try {
+      const webinarRows = await fetchCampaignWebinarReport(filters)
+      await downloadCampaignRoiXlsx(rows, webinarRows, filters, labelTrafficSource)
+    } catch (exportError) {
+      console.error("Falha ao gerar o relatório XLSX:", exportError)
+      setExportFailed(true)
+    } finally {
+      setExporting(false)
+    }
+  }
 
   function sortSourceRows(sourceRows: CampaignRoiRow[]) {
     return [...sourceRows].sort((a, b) => {
@@ -149,22 +166,35 @@ export function CampaignRoiPage() {
           showTrafficSource
           showProduct
           actions={
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setSortDirection((prev) => (prev === "desc" ? "asc" : "desc"))}
-              className="h-8 gap-1.5 text-xs font-sans border-border/80 hover:border-primary/50"
-              title={
-                sortDirection === "desc"
-                  ? "Ordenar: Menor volume de vendas front primeiro"
-                  : "Ordenar: Maior volume de vendas front primeiro"
-              }
-            >
-              {sortDirection === "desc" ? (
-                <>
-                  <ArrowDownWideNarrow className="size-3.5 text-primary" />
-                  <span>Vendas Front: Maior ↓</span>
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={exportReport}
+                disabled={loading || isRefetching || exporting || Boolean(error) || rows.length === 0}
+                className="h-8 gap-1.5 text-xs font-sans border-border/80 hover:border-primary/50"
+                title="Baixar o relatório com os filtros atuais"
+              >
+                <Download className="size-3.5 text-primary" />
+                <span>{exporting ? "Gerando..." : "Extrair relatório (XLSX)"}</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setSortDirection((prev) => (prev === "desc" ? "asc" : "desc"))}
+                className="h-8 gap-1.5 text-xs font-sans border-border/80 hover:border-primary/50"
+                title={
+                  sortDirection === "desc"
+                    ? "Ordenar: Menor volume de vendas front primeiro"
+                    : "Ordenar: Maior volume de vendas front primeiro"
+                }
+              >
+                {sortDirection === "desc" ? (
+                  <>
+                    <ArrowDownWideNarrow className="size-3.5 text-primary" />
+                    <span>Vendas Front: Maior ↓</span>
                 </>
               ) : (
                 <>
@@ -173,10 +203,17 @@ export function CampaignRoiPage() {
                 </>
               )}
             </Button>
+            </>
           }
           onReload={refetch}
           isRefetching={isRefetching}
         />
+
+        {exportFailed && (
+          <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            Não foi possível gerar o relatório. Tente novamente.
+          </div>
+        )}
 
         {error && (
           <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
