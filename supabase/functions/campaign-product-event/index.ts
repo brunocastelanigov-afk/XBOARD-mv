@@ -104,6 +104,21 @@ Deno.serve(async (req) => {
   const utmCampaign = body.utmCampaign ?? (metadata.utm_campaign as string | undefined) ?? null;
   const utmMedium = body.utmMedium ?? (metadata.utm_medium as string | undefined) ?? null;
 
+  // Estorno/chargeback chega sem valor (a Payt não manda a comissão): herda o da venda do mesmo pedido,
+  // senão o dashboard desconta R$ 0.
+  let effectivePriceCents = priceCents;
+  const isReversal = eventType !== `purchase_${body.category}`;
+  if (isReversal && priceCents <= 0) {
+    const orderCode = body.eventId.split(":")[0];
+    const { data: sale, error: saleError } = await supabase
+      .from("funnel_events")
+      .select("metadata")
+      .eq("source_event_id", `campaign:${body.category}:${orderCode}:paid`)
+      .maybeSingle();
+    if (saleError) return json({ ok: false, error: saleError.message }, 500);
+    effectivePriceCents = Number((sale?.metadata as Record<string, unknown> | null)?.price_cents ?? 0);
+  }
+
   const { error: insertError } = await supabase.from("funnel_events").insert({
     source_event_id: sourceEventId,
     event_type: eventType,
@@ -117,7 +132,7 @@ Deno.serve(async (req) => {
       campaign_event_id: body.eventId,
       lastlink_event_id: body.category === "upsell_02" ? body.eventId : null,
       buyer_email: buyerEmail,
-      price_cents: Math.round(priceCents),
+      price_cents: Math.round(effectivePriceCents),
       product_category: body.category,
       product_code: body.productCode ?? null,
       product_name: body.productName ?? null,

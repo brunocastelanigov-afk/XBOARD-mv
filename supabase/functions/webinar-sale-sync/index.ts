@@ -8,7 +8,7 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 // worker dele chama esta função. Não há e-mail em claro aqui — a atribuição já vem resolvida em utm_*.
 //
 // Idempotente: source_event_id = "maindash:webinar:<id do evento no main-dash>" (índice único). Reenviar o mesmo
-// lote não duplica. Auth: header X-Ingest-Token = secret WEBINAR_SYNC_TOKEN (verify_jwt desligado: o chamador é o
+// lote não duplica; se o main-dash tiver resolvido (ou mudado) a origem depois da primeira cópia, a linha é atualizada. Auth: header X-Ingest-Token = secret WEBINAR_SYNC_TOKEN (verify_jwt desligado: o chamador é o
 // worker do main-dash, sem JWT de usuário).
 
 type SyncEventType =
@@ -96,6 +96,56 @@ function toRow(e: SyncEvent) {
   };
 }
 
+const ATTRIBUTION_KEYS = ["utm_source", "utm_campaign", "utm_medium"] as const;
+const LOOKUP_CHUNK = 100;
+
+type Row = NonNullable<ReturnType<typeof toRow>>;
+type StoredRow = { source_event_id: string; traffic_source_id: string | null; metadata: Record<string, unknown> | null };
+
+// Só atualiza quando o lote traz origem resolvida e diferente da gravada; nunca apaga uma origem com "unmatched".
+// deno-lint-ignore no-explicit-any
+async function refreshAttribution(supabase: any, rows: Row[]) {
+  const candidates = new Map(
+    rows.filter((r) => r.metadata.attribution_status === "matched").map((r) => [r.source_event_id, r]),
+  );
+  const ids = [...candidates.keys()];
+  let updated = 0;
+
+  for (let i = 0; i < ids.length; i += LOOKUP_CHUNK) {
+    const { data, error } = await supabase
+      .from("funnel_events")
+      .select("source_event_id,traffic_source_id,metadata")
+      .in("source_event_id", ids.slice(i, i + LOOKUP_CHUNK));
+    if (error) throw new Error(error.message);
+
+    for (const stored of (data ?? []) as StoredRow[]) {
+      const next = candidates.get(stored.source_event_id)!;
+      const changed = stored.traffic_source_id !== next.traffic_source_id ||
+        ATTRIBUTION_KEYS.some((k) => (stored.metadata?.[k] ?? null) !== next.metadata[k]);
+      if (!changed) continue;
+
+      const { error: updateError } = await supabase
+        .from("funnel_events")
+        .update({
+          traffic_source_id: next.traffic_source_id,
+          metadata: {
+            ...stored.metadata,
+            utm_source: next.metadata.utm_source,
+            utm_campaign: next.metadata.utm_campaign,
+            utm_medium: next.metadata.utm_medium,
+            utm_content: next.metadata.utm_content,
+            utm_term: next.metadata.utm_term,
+            attribution_status: "matched",
+          },
+        })
+        .eq("source_event_id", stored.source_event_id);
+      if (updateError) throw new Error(updateError.message);
+      updated++;
+    }
+  }
+  return updated;
+}
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ ok: false, error: "method_not_allowed" }, 405);
 
@@ -137,5 +187,12 @@ Deno.serve(async (req) => {
   if (error) return json({ ok: false, error: error.message }, 500);
 
   const inserted = data?.length ?? 0;
-  return json({ ok: true, received: events.length, invalid, inserted, duplicates: valid.length - inserted });
+  const insertedIds = new Set((data ?? []).map((r: { source_event_id: string }) => r.source_event_id));
+  let updated = 0;
+  try {
+    updated = await refreshAttribution(supabase, valid.filter((r) => !insertedIds.has(r.source_event_id)));
+  } catch (e) {
+    return json({ ok: false, error: (e as Error).message }, 500);
+  }
+  return json({ ok: true, received: events.length, invalid, inserted, updated, duplicates: valid.length - inserted });
 });
