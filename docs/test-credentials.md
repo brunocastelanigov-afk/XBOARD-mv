@@ -6,8 +6,8 @@ depender de uma conta de time real.
 
 ## Conta CRM (staging)
 
-- **E-mail:** `qa-dashboard-crm-20260813@desafiotreinotrinca.test`
-- **Senha:** `123456`
+- **E-mail:** `<EMAIL_QA>`
+- **Senha:** guardada fora do repositório
 - **Projeto Supabase:** `lcylofpnwlwaicewhsfl` (staging — mesmo projeto do
   `VITE_SUPABASE_CRM_URL` do dashboard e do `SUPABASE_URL` do worker; ver
   `treino-trinca-app/docs/epics/epic-15-admin-crm-dashboard-integration.md`
@@ -27,15 +27,15 @@ depender de uma conta de time real.
    ```sql
    update auth.users
    set raw_app_meta_data = raw_app_meta_data || jsonb_build_object('dashboard_role', 'crm', 'role', 'admin')
-   where email = 'qa-dashboard-crm-20260813@desafiotreinotrinca.test'
+   where email = '<EMAIL_QA>'
    returning id, email, raw_app_meta_data;
    ```
 3. Senha definida/redefinida via SQL (`pgcrypto`):
    ```sql
    update auth.users
-   set encrypted_password = crypt('123456', gen_salt('bf')),
+   set encrypted_password = crypt('<SENHA_QA>', gen_salt('bf')),
        updated_at = now()
-   where email = 'qa-dashboard-crm-20260813@desafiotreinotrinca.test';
+   where email = '<EMAIL_QA>';
    ```
 
 ## Uso
